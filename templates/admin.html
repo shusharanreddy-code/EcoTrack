@@ -1,0 +1,536 @@
+
+{% extends 'base.html' %}
+
+{% block title %}Admin Dashboard{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+{% endblock %}
+
+{% block content %}
+
+<section class="dashboard-top admin-top">
+    <div class="container d-flex justify-content-between align-items-center">
+        <div>
+            <span class="eyebrow">OPERATIONS CENTRE</span>
+            <h1>Administrator dashboard</h1>
+            <p>Monitor reports, coordinate collection and manage the community.</p>
+        </div>
+        <span class="admin-chip">
+            <i class="bi bi-shield-check me-1"></i> Administrator
+        </span>
+    </div>
+</section>
+
+<div class="container py-4">
+
+    <!-- Dashboard statistics -->
+    <div class="row g-3 mb-4">
+        {% for icon,label,value in [
+            ('bi-people','Registered users',stats.users),
+            ('bi-flag','Total complaints',stats.complaints),
+            ('bi-hourglass-split','Pending complaints',stats.pending),
+            ('bi-check-circle','Resolved complaints',stats.resolved),
+            ('bi-truck','Collection requests',stats.collections)
+        ] %}
+        <div class="col-6 col-lg">
+            <div class="metric-card">
+                <i class="bi {{ icon }}"></i>
+                <strong>{{ value }}</strong>
+                <span>{{ label }}</span>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    <!-- Charts -->
+    <div class="row g-4 mb-4">
+        <div class="col-lg-6">
+            <div class="panel-card">
+                <h5>Complaint status overview</h5>
+                <canvas id="statusChart" height="190"></canvas>
+            </div>
+        </div>
+
+        <div class="col-lg-6">
+            <div class="panel-card">
+                <h5>Reports by waste category</h5>
+                <canvas id="categoryChart" height="190"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- Complaint location map -->
+    <div class="panel-card mb-4">
+        <div class="panel-heading">
+            <div>
+                <h5>Waste location map</h5>
+                <p>Complaint locations are searched using OpenStreetMap.</p>
+            </div>
+        </div>
+
+        <div id="complaintMap" class="map-box"></div>
+
+        <p class="form-text mt-2">
+            Map markers show approximate geocoded locations, not GPS-verified positions.
+        </p>
+
+        <div id="mapMessage" class="mt-2"></div>
+    </div>
+
+    <!-- Manage complaints -->
+    <div class="panel-card mb-4" id="complaints">
+        <div class="panel-heading">
+            <div>
+                <h5>Manage waste complaints</h5>
+                <p>Review images and update complaint progress.</p>
+            </div>
+        </div>
+
+        <div class="table-responsive">
+            <table class="table align-middle">
+                <thead>
+                    <tr>
+                        <th>Complaint</th>
+                        <th>Reporter</th>
+                        <th>Category</th>
+                        <th>Location</th>
+                        <th>Photo</th>
+                        <th>Status / action</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for c in complaints %}
+                    <tr>
+                        <td>
+                            <b>{{ c.title }}</b>
+                            <small class="d-block text-secondary">
+                                {{ c.created_at[:16] }}
+                            </small>
+                            <small>{{ c.description }}</small>
+                        </td>
+
+                        <td>{{ c.reporter }}</td>
+                        <td>{{ c.category }}</td>
+                        <td>{{ c.location }}</td>
+
+                        <td>
+                            {% if c.image_filename %}
+                            <a target="_blank"
+                               href="{{ url_for('static',filename='uploads/'+c.image_filename) }}">
+                                View image
+                            </a>
+                            {% else %}
+                            —
+                            {% endif %}
+                        </td>
+
+                        <td>
+                            <form class="d-flex gap-2"
+                                  method="post"
+                                  action="{{ url_for('update_complaint',complaint_id=c.id) }}">
+
+                                <input type="hidden"
+                                       name="csrf_token"
+                                       value="{{ csrf_token() }}">
+
+                                <select class="form-select form-select-sm" name="status">
+                                    {% for s in ['Pending','In Progress','Resolved'] %}
+                                    <option {{ 'selected' if c.status==s }}>
+                                        {{ s }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+
+                                <button class="btn btn-sm btn-success">Save</button>
+                            </form>
+                        </td>
+                    </tr>
+
+                    {% else %}
+                    <tr>
+                        <td colspan="6" class="text-center text-secondary">
+                            No complaints submitted yet.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Collection requests -->
+    <div class="panel-card mb-4" id="collections">
+        <div class="panel-heading">
+            <div>
+                <h5>Collection requests & assignments</h5>
+                <p>Assign a request to an administrator and track its completion.</p>
+            </div>
+        </div>
+
+        <div class="table-responsive">
+            <table class="table align-middle">
+                <thead>
+                    <tr>
+                        <th>Request</th>
+                        <th>Citizen</th>
+                        <th>Address</th>
+                        <th>Date</th>
+                        <th>Assign task</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for r in requests_list %}
+                    <tr>
+                        <td>#{{ r.id }} · {{ r.waste_type }}</td>
+                        <td>{{ r.requester }}</td>
+                        <td>{{ r.address }}</td>
+                        <td>{{ r.preferred_date }}</td>
+
+                        <td>
+                            <form method="post"
+                                  class="d-flex gap-1"
+                                  action="{{ url_for('assign_collection',request_id=r.id) }}">
+
+                                <input type="hidden"
+                                       name="csrf_token"
+                                       value="{{ csrf_token() }}">
+
+                                <select class="form-select form-select-sm"
+                                        name="assigned_to" required>
+                                    <option value="">Admin</option>
+                                    {% for u in users if u.role=='admin' %}
+                                    <option value="{{ u.id }}">{{ u.name }}</option>
+                                    {% endfor %}
+                                </select>
+
+                                <input class="form-control form-control-sm"
+                                       name="notes"
+                                       placeholder="Notes"
+                                       aria-label="Assignment notes">
+
+                                <button class="btn btn-sm btn-success">Assign</button>
+                            </form>
+                        </td>
+
+                        <td>
+                            <form method="post"
+                                  class="d-flex gap-1"
+                                  action="{{ url_for('update_collection_status',request_id=r.id) }}">
+
+                                <input type="hidden"
+                                       name="csrf_token"
+                                       value="{{ csrf_token() }}">
+
+                                <select class="form-select form-select-sm" name="status">
+                                    {% for s in ['Requested','Assigned','Collected','Cancelled'] %}
+                                    <option {{ 'selected' if r.status==s }}>
+                                        {{ s }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+
+                                <button class="btn btn-sm btn-outline-success">
+                                    Update
+                                </button>
+                            </form>
+                        </td>
+                    </tr>
+
+                    {% else %}
+                    <tr>
+                        <td colspan="6" class="text-center text-secondary">
+                            No collection requests.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Manage users -->
+    <div class="panel-card" id="users">
+        <div class="panel-heading">
+            <div>
+                <h5>Manage users</h5>
+                <p>Review accounts and assign administrator access where appropriate.</p>
+            </div>
+        </div>
+
+        <div class="table-responsive">
+            <table class="table align-middle">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Email</th>
+                        <th>Phone</th>
+                        <th>Joined</th>
+                        <th>Role</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for u in users %}
+                    <tr>
+                        <td>{{ u.name }}</td>
+                        <td>{{ u.email }}</td>
+                        <td>{{ u.phone or '—' }}</td>
+                        <td>{{ u.created_at[:10] }}</td>
+
+                        <td>
+                            {% if u.id == current_user.get('user_id') %}
+                            <span class="badge text-bg-success">You · Admin</span>
+                            {% else %}
+                            <form method="post"
+                                  action="{{ url_for('update_user_role',user_id=u.id) }}"
+                                  class="d-flex gap-2">
+
+                                <input type="hidden"
+                                       name="csrf_token"
+                                       value="{{ csrf_token() }}">
+
+                                <select name="role" class="form-select form-select-sm">
+                                    <option value="user" {{ 'selected' if u.role=='user' }}>
+                                        User
+                                    </option>
+                                    <option value="admin" {{ 'selected' if u.role=='admin' }}>
+                                        Admin
+                                    </option>
+                                </select>
+
+                                <button class="btn btn-sm btn-outline-success">
+                                    Save
+                                </button>
+                            </form>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+
+// Dashboard data
+const statusRows = {{ status_data|tojson }};
+const categoryRows = {{ category_data|tojson }};
+const mapRows = {{ map_data|tojson }};
+
+// Complaint status chart
+new Chart(document.getElementById('statusChart'), {
+    type: 'doughnut',
+    data: {
+        labels: statusRows.map(x => x[0]),
+        datasets: [{
+            data: statusRows.map(x => x[1]),
+            backgroundColor: ['#e9b949', '#399b71', '#7abf91'],
+            borderWidth: 0
+        }]
+    },
+    options: {
+        plugins: {
+            legend: { position: 'bottom' }
+        }
+    }
+});
+
+// Waste category chart
+new Chart(document.getElementById('categoryChart'), {
+    type: 'bar',
+    data: {
+        labels: categoryRows.map(x => x[0]),
+        datasets: [{
+            label: 'Reports',
+            data: categoryRows.map(x => x[1]),
+            backgroundColor: '#3b9b70',
+            borderRadius: 7
+        }]
+    },
+    options: {
+        plugins: {
+            legend: { display: false }
+        },
+        scales: {
+            y: {
+                beginAtZero: true,
+                ticks: { precision: 0 }
+            }
+        }
+    }
+});
+
+// Initialize Leaflet map
+const map = L.map('complaintMap').setView([18.0207297, 77.2487204], 11);
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+const mapBounds = [];
+const mapMessage = document.getElementById('mapMessage');
+
+// Escape HTML in marker popup
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, char => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    })[char]);
+}
+
+// Build address candidates
+function getAddressCandidates(location) {
+    const original = String(location || '').trim();
+
+    if (!original) return [];
+
+    const candidates = [];
+
+    // For short addresses in this Bidar demo, add the city and country.
+    if (!/bidar|karnataka|india/i.test(original)) {
+        candidates.push(original + ', Bidar, Karnataka, India');
+    }
+
+    candidates.push(original);
+
+    return [...new Set(candidates)];
+}
+
+// Geocode complaints and add markers
+async function loadComplaintMarkers() {
+
+    let successCount = 0;
+    let failedCount = 0;
+
+    for (const item of mapRows) {
+
+        let mapped = false;
+        const candidates = getAddressCandidates(item.location);
+
+        for (const address of candidates) {
+
+            try {
+
+                const response = await fetch(
+                    '/api/geocode?q=' + encodeURIComponent(address)
+                );
+
+                const result = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(result.error || 'Location not found');
+                }
+
+                const lat = Number(result.lat);
+                const lon = Number(result.lon);
+
+                if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+                    throw new Error('Invalid coordinates received');
+                }
+
+                const point = [lat, lon];
+
+                L.marker(point)
+                    .addTo(map)
+                    .bindPopup(
+                        '<b>' + escapeHtml(item.title) + '</b><br>' +
+                        escapeHtml(item.category) + ' · ' +
+                        escapeHtml(item.status) + '<br>' +
+                        escapeHtml(item.location)
+                    );
+
+                mapBounds.push(point);
+                successCount++;
+                mapped = true;
+
+                console.log(
+                    'Complaint ' + item.id + ' mapped:',
+                    result.display_name,
+                    point
+                );
+
+                break;
+
+            } catch (error) {
+
+                console.warn(
+                    'Geocoding failed for complaint ' + item.id +
+                    ' using address: ' + address,
+                    error.message
+                );
+
+            }
+        }
+
+        if (!mapped) {
+            failedCount++;
+            console.error(
+                'Could not map complaint:',
+                item.id,
+                item.location
+            );
+        }
+
+        // Respect OpenStreetMap Nominatim request rate limits.
+        await new Promise(resolve => setTimeout(resolve, 1100));
+    }
+
+    // Zoom to mapped complaints
+    if (mapBounds.length === 1) {
+
+        map.setView(mapBounds[0], 14);
+
+    } else if (mapBounds.length > 1) {
+
+        map.fitBounds(mapBounds, {
+            padding: [30, 30],
+            maxZoom: 14
+        });
+
+    }
+
+    // Display map result
+    if (successCount > 0) {
+
+        mapMessage.innerHTML =
+            '<span class="text-success">' +
+            successCount + ' complaint location(s) mapped successfully.' +
+            '</span>';
+
+    } else {
+
+        mapMessage.innerHTML =
+            '<span class="text-warning">' +
+            'No complaint locations could be mapped. Check the address and internet connection.' +
+            '</span>';
+
+    }
+
+    if (failedCount > 0) {
+        console.warn(failedCount + ' complaint(s) could not be mapped.');
+    }
+}
+
+// Start mapping
+loadComplaintMarkers();
+
+</script>
+
+{% endblock %}
