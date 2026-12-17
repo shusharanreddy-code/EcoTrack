@@ -1083,9 +1083,9 @@ def seed_demo():
 # APPLICATION START
 # =========================================================
 
-if __name__ == "__main__":
 
-    init_db()
+# Initialize database when the application starts
+init_db()
 
     app.run(
         debug=os.environ.get("FLASK_DEBUG") == "1"
