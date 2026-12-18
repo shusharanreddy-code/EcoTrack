@@ -331,11 +331,38 @@ def seed_demo():
                        (citizen,'Paper','Demo address, Bengaluru',date.today().isoformat()))
     print('Demo data ready. Admin: admin@ecotrack.local / Admin@12345 | Citizen: citizen@ecotrack.local / Citizen@12345')
 
+def configure_admin():
+    email = os.environ.get('ADMIN_EMAIL', '').strip().lower()
+    password = os.environ.get('ADMIN_PASSWORD', '')
 
+    if not email or not password:
+        return
+
+    if len(password) < 12:
+        raise ValueError('ADMIN_PASSWORD must be at least 12 characters.')
+
+    with get_db() as db:
+        user = db.execute(
+            'SELECT id FROM users WHERE email=?', (email,)
+        ).fetchone()
+
+        password_hash = generate_password_hash(password)
+
+        if user:
+            db.execute(
+                "UPDATE users SET role='admin', password_hash=? WHERE email=?",
+                (password_hash, email)
+            )
+        else:
+            db.execute(
+                "INSERT INTO users(name,email,password_hash,phone,role) VALUES(?,?,?,?,?)",
+                ('EcoTrack Administrator', email, password_hash, '', 'admin')
+            )
 # WSGI servers such as Gunicorn import this module rather than running it
 # as __main__. Initialise the schema during import so every deployment has
 # the tables before the first request is handled.
 init_db()
+configure_admin()
 
 if __name__ == '__main__':
     app.run(debug=os.environ.get('FLASK_DEBUG') == '1')
